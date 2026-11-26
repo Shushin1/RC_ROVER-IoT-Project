@@ -1,3 +1,5 @@
+#include <WiFi.h>
+#include <WebServer.h>
 #include <ESP32Servo.h>
 
 #define PIN_LEFT_IN1   32
@@ -110,6 +112,71 @@ void motorStop() {
   motorState = "STOPPED";
 }
 
+void drive(int left, int right, const char* name) {
+  motorState = name;
+  setMotors(left, right);
+}
+
+const char *ssid = "Rover-AP";
+const char *password = "password123";
+
+IPAddress local_ip(192, 168, 4, 1);
+IPAddress gateway(192, 168, 4, 1);
+IPAddress subnet(255, 255, 255, 0);
+
+WebServer server(80);
+
+String cameraIP = "192.168.4.50";
+unsigned long lastCamPing = 0;
+
+void sendOk() {
+  server.send(200, "text/plain", "ok");
+}
+
+void handleStatus() {
+  bool camOnline = (lastCamPing > 0 && millis() - lastCamPing < 25000);
+  String json = "{";
+  json += "\"motorState\":\"" + motorState + "\",";
+  json += "\"wifiStations\":" + String(WiFi.softAPgetStationNum()) + ",";
+  json += "\"cameraIP\":\"" + cameraIP + "\",";
+  json += "\"cameraOnline\":" + String(camOnline ? "true" : "false") + ",";
+  json += "\"uptime\":" + String(millis() / 1000);
+  json += "}";
+  server.send(200, "application/json", json);
+}
+
+void handleCamRegister() {
+  if (server.hasArg("ip")) {
+    cameraIP = server.arg("ip");
+    lastCamPing = millis();
+  }
+  sendOk();
+}
+
+void setupRoutes() {
+  server.on("/fwd",   []() { drive(driveSpeed, driveSpeed, "FORWARD"); sendOk(); });
+  server.on("/back",  []() { drive(-driveSpeed, -driveSpeed, "REVERSE"); sendOk(); });
+  server.on("/left",  []() { drive(-driveSpeed, driveSpeed, "TURN LEFT"); sendOk(); });
+  server.on("/right", []() { drive(driveSpeed, -driveSpeed, "TURN RIGHT"); sendOk(); });
+  server.on("/stop",  []() { drive(0, 0, "STOPPED"); sendOk(); });
+
+  server.on("/cam_left",   []() { servoTarget[CAM] = constrain(servoTarget[CAM] + camStep, 0, 180); sendOk(); });
+  server.on("/cam_right",  []() { servoTarget[CAM] = constrain(servoTarget[CAM] - camStep, 0, 180); sendOk(); });
+  server.on("/cam_center", []() { servoTarget[CAM] = 90; sendOk(); });
+
+  server.on("/arm_up",       []() { armUp(); sendOk(); });
+  server.on("/arm_down",     []() { armDown(); sendOk(); });
+  server.on("/claw_open",    []() { clawOpen(); sendOk(); });
+  server.on("/claw_close",   []() { clawClose(); sendOk(); });
+  server.on("/sweeper_rest", []() { sweeperRest(); sendOk(); });
+  server.on("/sweeper_push", []() { sweeperPush(); sendOk(); });
+
+  server.on("/horn", []() { buzzerRequest = true; sendOk(); });
+
+  server.on("/api/status", handleStatus);
+  server.on("/api/cam_register", handleCamRegister);
+}
+
 void setup() {
   Serial.begin(115200);
 
@@ -137,9 +204,20 @@ void setup() {
   motorStop();
 
   xTaskCreate(buzzerTask, "buzzer", 2048, NULL, 1, NULL);
+
+  WiFi.mode(WIFI_AP);
+  WiFi.softAPConfig(local_ip, gateway, subnet);
+  WiFi.softAP(ssid, password);
+  Serial.print("Rover IP: ");
+  Serial.println(WiFi.softAPIP());
+
+  setupRoutes();
+  server.begin();
 }
 
 void loop() {
+  server.handleClient();
+
   unsigned long now = millis();
 
   if (now - lastServoUpdate >= 20) {
