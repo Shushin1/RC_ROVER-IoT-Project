@@ -1,6 +1,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESP32Servo.h>
+#include "dashboard.h"
 
 #define PIN_LEFT_IN1   32
 #define PIN_LEFT_IN2   33
@@ -154,6 +155,8 @@ void handleCamRegister() {
 }
 
 void setupRoutes() {
+  server.on("/", []() { server.send_P(200, "text/html", INDEX_HTML); });
+
   server.on("/fwd",   []() { drive(driveSpeed, driveSpeed, "FORWARD"); sendOk(); });
   server.on("/back",  []() { drive(-driveSpeed, -driveSpeed, "REVERSE"); sendOk(); });
   server.on("/left",  []() { drive(-driveSpeed, driveSpeed, "TURN LEFT"); sendOk(); });
