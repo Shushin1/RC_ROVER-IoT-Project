@@ -42,6 +42,20 @@ h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px; color: #
   border-radius: 8px;
   padding: 14px;
 }
+.video {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 240px;
+  background: #000;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.video img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: rotate(90deg) scaleX(-1);
+}
 .row { display: flex; gap: 8px; margin-top: 8px; }
 .row button { flex: 1; }
 button {
@@ -98,10 +112,14 @@ button.stop { background: #b71c1c; border-color: #c62828; font-weight: 600; }
   <div class="col">
     <div class="card">
       <h2>Camera</h2>
-      <div class="row" style="margin-top:0">
+      <div class="video"><img id="stream" alt="Camera stream" onerror="streamError()"></div>
+      <div class="row">
         <button onclick="send('/cam_left')">Pan Left</button>
         <button onclick="send('/cam_center')">Center</button>
         <button onclick="send('/cam_right')">Pan Right</button>
+      </div>
+      <div class="row">
+        <button onclick="loadStream()">Reconnect Stream</button>
       </div>
     </div>
 
@@ -147,6 +165,8 @@ button.stop { background: #b71c1c; border-color: #c62828; font-weight: 600; }
 <div id="msg"></div>
 
 <script>
+var camIP = "192.168.4.50";
+
 function showMsg(text) {
   var m = document.getElementById("msg");
   m.textContent = text;
@@ -156,6 +176,14 @@ function showMsg(text) {
 
 function send(url) {
   fetch(url).catch(function () { showMsg("Rover not reachable"); });
+}
+
+function loadStream() {
+  document.getElementById("stream").src = "http://" + camIP + ":81/stream?t=" + Date.now();
+}
+
+function streamError() {
+  setTimeout(loadStream, 3000);
 }
 
 var driving = false;
@@ -187,12 +215,18 @@ function updateStatus() {
       document.getElementById("clients").textContent = d.wifiStations;
       document.getElementById("camStatus").textContent = d.cameraOnline ? "online" : "offline";
       document.getElementById("motor").textContent = d.motorState;
+
+      if (d.cameraIP != camIP) {
+        camIP = d.cameraIP;
+        loadStream();
+      }
     })
     .catch(function () {
       document.getElementById("motor").textContent = "offline";
     });
 }
 
+loadStream();
 updateStatus();
 setInterval(updateStatus, 1000);
 </script>
