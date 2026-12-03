@@ -18,6 +18,9 @@
 
 #define PIN_BUZZER     17
 
+#define PIN_TRIG       18
+#define PIN_ECHO       23
+
 #define CAM      0
 #define SWEEPER  1
 #define LOADER1  2
@@ -113,7 +116,101 @@ void motorStop() {
   motorState = "STOPPED";
 }
 
+#define P_IDLE    0
+#define P_LOWER   1
+#define P_GRAB    2
+#define P_LIFT    3
+#define P_RELEASE 4
+#define P_SWEEP   5
+
+bool autoPickupEnabled = false;
+int pickupState = P_IDLE;
+unsigned long pickupStart = 0;
+float distanceCm = -1;
+int objectHits = 0;
+unsigned long lastSensorRead = 0;
+
+void setPickupState(int s) {
+  pickupState = s;
+  pickupStart = millis();
+}
+
+void abortPickup() {
+  if (pickupState != P_IDLE) {
+    pickupState = P_IDLE;
+    autoPickupEnabled = false;
+  }
+}
+
+void startPickup() {
+  motorStop();
+  buzzerRequest = true;
+  clawOpen();
+  armDown();
+  setPickupState(P_LOWER);
+}
+
+bool servoDone(int id) {
+  return fabs(servoTarget[id] - servoCur[id]) < 0.5f;
+}
+
+void updatePickup() {
+  bool moving = false;
+  if (pickupState == P_LOWER) {
+    moving = !servoDone(LOADER1) || !servoDone(LOADER2) || !servoDone(CLAW);
+  } else if (pickupState == P_GRAB || pickupState == P_RELEASE) {
+    moving = !servoDone(CLAW);
+  } else if (pickupState == P_LIFT) {
+    moving = !servoDone(LOADER1) || !servoDone(LOADER2);
+  }
+
+  if (moving) {
+    pickupStart = millis();
+    return;
+  }
+
+  unsigned long t = millis() - pickupStart;
+  if (pickupState == P_LOWER && t >= 600) {
+    clawClose();
+    setPickupState(P_GRAB);
+  } else if (pickupState == P_GRAB && t >= 600) {
+    armUp();
+    setPickupState(P_LIFT);
+  } else if (pickupState == P_LIFT && t >= 600) {
+    clawOpen();
+    setPickupState(P_RELEASE);
+  } else if (pickupState == P_RELEASE && t >= 600) {
+    sweeperPush();
+    setPickupState(P_SWEEP);
+  } else if (pickupState == P_SWEEP && t >= 700) {
+    sweeperRest();
+    autoPickupEnabled = false;
+    pickupState = P_IDLE;
+  }
+}
+
+void readDistance() {
+  digitalWrite(PIN_TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_TRIG, LOW);
+
+  long duration = pulseIn(PIN_ECHO, HIGH, 25000);
+  if (duration == 0) distanceCm = -1;
+  else distanceCm = duration * 0.034 / 2;
+
+  if (autoPickupEnabled && pickupState == P_IDLE && distanceCm >= 4 && distanceCm <= 15) objectHits++;
+  else objectHits = 0;
+
+  if (objectHits >= 3) {
+    objectHits = 0;
+    startPickup();
+  }
+}
+
 void drive(int left, int right, const char* name) {
+  if (pickupState != P_IDLE) return;
   motorState = name;
   setMotors(left, right);
 }
@@ -141,9 +238,19 @@ void handleStatus() {
   json += "\"wifiStations\":" + String(WiFi.softAPgetStationNum()) + ",";
   json += "\"cameraIP\":\"" + cameraIP + "\",";
   json += "\"cameraOnline\":" + String(camOnline ? "true" : "false") + ",";
+  json += "\"distanceCm\":" + String(distanceCm, 1) + ",";
+  json += "\"autoPickupEnabled\":" + String(autoPickupEnabled ? "true" : "false") + ",";
   json += "\"uptime\":" + String(millis() / 1000);
   json += "}";
   server.send(200, "application/json", json);
+}
+
+void handleAutoPickup() {
+  bool enable = server.arg("enabled") == "1";
+  if (!enable) abortPickup();
+  autoPickupEnabled = enable;
+  objectHits = 0;
+  sendOk();
 }
 
 void handleCamRegister() {
@@ -161,7 +268,11 @@ void setupRoutes() {
   server.on("/back",  []() { drive(-driveSpeed, -driveSpeed, "REVERSE"); sendOk(); });
   server.on("/left",  []() { drive(-driveSpeed, driveSpeed, "TURN LEFT"); sendOk(); });
   server.on("/right", []() { drive(driveSpeed, -driveSpeed, "TURN RIGHT"); sendOk(); });
-  server.on("/stop",  []() { drive(0, 0, "STOPPED"); sendOk(); });
+  server.on("/stop",  []() {
+    abortPickup();
+    drive(0, 0, "STOPPED");
+    sendOk();
+  });
 
   server.on("/cam_left",   []() { servoTarget[CAM] = constrain(servoTarget[CAM] + camStep, 0, 180); sendOk(); });
   server.on("/cam_right",  []() { servoTarget[CAM] = constrain(servoTarget[CAM] - camStep, 0, 180); sendOk(); });
@@ -177,6 +288,7 @@ void setupRoutes() {
   server.on("/horn", []() { buzzerRequest = true; sendOk(); });
 
   server.on("/api/status", handleStatus);
+  server.on("/api/auto_pickup", handleAutoPickup);
   server.on("/api/cam_register", handleCamRegister);
 }
 
@@ -187,6 +299,9 @@ void setup() {
   pinMode(PIN_LEFT_IN2, OUTPUT);
   pinMode(PIN_RIGHT_IN3, OUTPUT);
   pinMode(PIN_RIGHT_IN4, OUTPUT);
+
+  pinMode(PIN_TRIG, OUTPUT);
+  pinMode(PIN_ECHO, INPUT);
   pinMode(PIN_BUZZER, OUTPUT);
 
   ESP32PWM::allocateTimer(0);
@@ -227,4 +342,11 @@ void loop() {
     lastServoUpdate = now;
     updateServos();
   }
+
+  if (now - lastSensorRead >= 100) {
+    lastSensorRead = now;
+    readDistance();
+  }
+
+  if (pickupState != P_IDLE) updatePickup();
 }

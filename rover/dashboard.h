@@ -72,6 +72,7 @@ button {
 }
 button:hover { background: #3f454b; }
 button:active { background: #505860; }
+button.active { background: #2e7d32; border-color: #388e3c; }
 button.stop { background: #b71c1c; border-color: #c62828; font-weight: 600; }
 .dpad {
   display: grid;
@@ -82,6 +83,18 @@ button.stop { background: #b71c1c; border-color: #c62828; font-weight: 600; }
   margin: 4px 0;
 }
 .dpad button { touch-action: none; padding: 0; font-weight: 600; }
+.dist-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #1a1d20;
+  border: 1px solid #333;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+.dist-box b { font-size: 18px; color: #fff; }
 #msg {
   position: fixed;
   bottom: 12px;
@@ -141,6 +154,15 @@ button.stop { background: #b71c1c; border-color: #c62828; font-weight: 600; }
 
   <div class="col">
     <div class="card">
+      <h2>Auto-Pickup</h2>
+      <div class="dist-box">
+        <span>Ultrasonic Distance</span>
+        <b id="distance">-</b>
+      </div>
+      <button id="autoBtn" style="width:100%" onclick="toggleAuto()">Enable Auto-Pickup</button>
+    </div>
+
+    <div class="card">
       <h2>Mechanism & Horn</h2>
       <div class="row" style="margin-top:0">
         <button onclick="send('/arm_up')">Arm Up</button>
@@ -166,6 +188,7 @@ button.stop { background: #b71c1c; border-color: #c62828; font-weight: 600; }
 
 <script>
 var camIP = "192.168.4.50";
+var autoOn = false;
 
 function showMsg(text) {
   var m = document.getElementById("msg");
@@ -205,6 +228,10 @@ function stopButton() {
   send("/stop");
 }
 
+function toggleAuto() {
+  send("/api/auto_pickup?enabled=" + (autoOn ? 0 : 1));
+}
+
 function updateStatus() {
   fetch("/api/status")
     .then(function (r) { return r.json(); })
@@ -215,6 +242,12 @@ function updateStatus() {
       document.getElementById("clients").textContent = d.wifiStations;
       document.getElementById("camStatus").textContent = d.cameraOnline ? "online" : "offline";
       document.getElementById("motor").textContent = d.motorState;
+      document.getElementById("distance").textContent = (d.distanceCm < 0) ? "No object" : d.distanceCm + " cm";
+
+      autoOn = d.autoPickupEnabled;
+      var btn = document.getElementById("autoBtn");
+      btn.textContent = autoOn ? "Disable Auto-Pickup" : "Enable Auto-Pickup";
+      btn.className = autoOn ? "active" : "";
 
       if (d.cameraIP != camIP) {
         camIP = d.cameraIP;
