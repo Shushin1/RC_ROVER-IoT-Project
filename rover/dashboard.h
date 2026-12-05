@@ -209,24 +209,30 @@ function streamError() {
   setTimeout(loadStream, 3000);
 }
 
-var driving = false;
+var keepaliveTimer = null;
 
 function startDrive(url) {
-  driving = true;
   send(url);
+  clearInterval(keepaliveTimer);
+  keepaliveTimer = setInterval(function () { send("/api/keepalive"); }, 500);
 }
 
 function stopDrive() {
-  if (driving) {
-    driving = false;
-    send("/stop");
+  if (keepaliveTimer) {
+    clearInterval(keepaliveTimer);
+    keepaliveTimer = null;
+    send("/release");
   }
 }
 
 function stopButton() {
-  driving = false;
+  stopDrive();
   send("/stop");
 }
+
+document.addEventListener("visibilitychange", function () {
+  if (document.hidden) stopDrive();
+});
 
 function toggleAuto() {
   send("/api/auto_pickup?enabled=" + (autoOn ? 0 : 1));
@@ -268,3 +274,4 @@ setInterval(updateStatus, 1000);
 )rawliteral";
 
 #endif
+

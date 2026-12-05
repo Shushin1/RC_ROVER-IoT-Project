@@ -93,6 +93,7 @@ void buzzerTask(void *param) {
 }
 
 String motorState = "STOPPED";
+unsigned long lastDriveTime = 0;
 
 ESP32PWM leftPwm;
 ESP32PWM rightPwm;
@@ -211,8 +212,17 @@ void readDistance() {
 
 void drive(int left, int right, const char* name) {
   if (pickupState != P_IDLE) return;
+  lastDriveTime = millis();
   motorState = name;
   setMotors(left, right);
+}
+
+void checkSafety() {
+  if (motorState == "STOPPED") return;
+  if (millis() - lastDriveTime > 2000 || WiFi.softAPgetStationNum() == 0) {
+    motorStop();
+    buzzerRequest = true;
+  }
 }
 
 const char *ssid = "Rover-AP";
@@ -273,6 +283,8 @@ void setupRoutes() {
     drive(0, 0, "STOPPED");
     sendOk();
   });
+  server.on("/release", []() { drive(0, 0, "STOPPED"); sendOk(); });
+  server.on("/api/keepalive", []() { lastDriveTime = millis(); sendOk(); });
 
   server.on("/cam_left",   []() { servoTarget[CAM] = constrain(servoTarget[CAM] + camStep, 0, 180); sendOk(); });
   server.on("/cam_right",  []() { servoTarget[CAM] = constrain(servoTarget[CAM] - camStep, 0, 180); sendOk(); });
@@ -349,4 +361,5 @@ void loop() {
   }
 
   if (pickupState != P_IDLE) updatePickup();
+  checkSafety();
 }

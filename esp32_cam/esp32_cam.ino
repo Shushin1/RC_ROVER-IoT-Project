@@ -31,6 +31,7 @@ IPAddress subnet(255, 255, 255, 0);
 #define STATUS_LED_PIN    33
 
 httpd_handle_t stream_httpd = NULL;
+bool serverStarted = false;
 unsigned long lastRegister = 0;
 
 #define PART_BOUNDARY "123456789000000000000987654321"
@@ -146,23 +147,25 @@ void setup() {
   }
   WiFi.begin(ssid, password);
   Serial.println("Connecting to Rover-AP...");
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-  }
-  Serial.println("WiFi connected: " + WiFi.localIP().toString());
-
-  if (initCamera()) {
-    startCameraServer();
-    Serial.println("Camera stream ready at http://192.168.4.50:81/stream");
-    registerWithRover();
-    lastRegister = millis();
-  }
 }
 
 void loop() {
-  if (WiFi.status() == WL_CONNECTED && millis() - lastRegister > 10000) {
-    lastRegister = millis();
-    registerWithRover();
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!serverStarted) {
+      Serial.println("WiFi connected: " + WiFi.localIP().toString());
+      if (initCamera()) {
+        startCameraServer();
+        serverStarted = true;
+        Serial.println("Camera stream ready at http://192.168.4.50:81/stream");
+        registerWithRover();
+        lastRegister = millis();
+      } else {
+        delay(2000);
+      }
+    } else if (millis() - lastRegister > 10000) {
+      lastRegister = millis();
+      registerWithRover();
+    }
   }
   delay(100);
 }
